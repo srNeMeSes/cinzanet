@@ -1,0 +1,2 @@
+# os arquivos de texto com LF em todo checkout (o hash do pacote e os testes não dependem do sistema)
+* text=auto eol=lf

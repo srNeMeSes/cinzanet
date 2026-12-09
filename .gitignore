@@ -1,0 +1,5 @@
+# a extensão compilada (cinza ext build) e os pacotes para o release (ext build --empacotar)
+nativo/
+dist/
+# o que os testes deixam
+testes/porta.txt

@@ -1,0 +1,59 @@
+// The CinzaNet core: what the C++ does (cpp/cinzanet.cpp, over cpp-httplib). The API that programs
+// use is in http.cinza; this contract is the thin layer under it.
+module core;
+
+// A network failure: the name did not resolve, the connection was refused, the time ran out.
+pub error NetworkError;
+
+// ── the client ───────────────────────────────────────────────────────────────
+
+// A response the client received: the body stays in the C++ until it is asked for.
+pub extern class Reply {
+  pub {
+    fn status() -> i32;
+    fn headers() -> dict<string, string>;
+    fn size() -> i64;
+    fn text() -> string;
+    fn bytes() -> list<i32>;
+    fn save(string path);
+  }
+}
+
+// One whole request: the method, the URL (http://), the headers, a body (text or bytes) and the
+// time limit in milliseconds (0: the default, 30 s).
+pub extern fn request(string method, string url, const dict<string, string> headers, i32 timeout_ms) -> Reply;
+pub extern fn request_text(string method, string url, const dict<string, string> headers, string body,
+                           i32 timeout_ms) -> Reply;
+pub extern fn request_bytes(string method, string url, const dict<string, string> headers,
+                            const list<i32> body, i32 timeout_ms) -> Reply;
+
+// ── the server ───────────────────────────────────────────────────────────────
+
+// A request the server received, waiting for its response.
+pub extern class Incoming {
+  pub {
+    fn method() -> string;
+    fn path() -> string;
+    fn query() -> dict<string, string>;
+    fn headers() -> dict<string, string>;
+    fn size() -> i64;
+    fn text() -> string;
+    fn bytes() -> list<i32>;
+    fn respond_text(i32 status, const dict<string, string> headers, string body);
+    fn respond_bytes(i32 status, const dict<string, string> headers, const list<i32> body);
+    fn respond_file(i32 status, const dict<string, string> headers, string path);
+  }
+}
+
+// The server: the C++ threads accept the connections and queue the requests; next() hands the
+// program the next one (or null when the wait, in milliseconds, runs out).
+pub extern class Server {
+  pub {
+    Server(string host, i32 port);
+    fn start();
+    fn port() -> i32;
+    fn mount(string prefix, string folder);
+    fn next(i32 wait_ms) -> Incoming?;
+    fn stop();
+  }
+}

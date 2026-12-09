@@ -1,0 +1,53 @@
+// O cliente dos testes, contra o servidor de eco do testes/roda.py (args[0]: a URL base). Cada
+// linha impressa é conferida pelo roteiro.
+import Json;
+import core;
+import http;
+
+fn main(list<string> args) {
+  string base = args[0];
+
+  http.Response r = http.get(base + "/texto");
+  print("get:", r.status(), r.ok(), r.text(), r.header("x-eco") else "-");
+
+  Json.Value corpo = Json.new_object();
+  corpo.set("nome", Json.from_text("Ana"));
+  http.Response j = http.post_json(base + "/json", corpo);
+  print("post_json:", j.status(), j.json().field("metodo").as_text(), j.json().field("corpo").as_text(),
+        j.json().field("tipo").as_text());
+
+  http.Request p = new http.Request("put", base + "/bytes");
+  p.header("X-Teste", "sim");
+  p.body_bytes([0, 200, 255]);
+  http.Response b = p.send();
+  print("put bytes:", b.status(), b.json().field("tamanho").as_i64(), b.json().field("x_teste").as_text());
+
+  http.Response n = http.get(base + "/nao-existe");
+  print("404:", n.status(), n.ok());
+  try {
+    n.require_ok();
+  } except (http.HttpError e) {
+    print("require_ok:", e.message);
+  }
+
+  http.Response bin = http.get(base + "/binario");
+  print("binario:", bin.bytes());
+  try {
+    print(bin.text());
+  } except (ExtensionError e) {
+    print("text de binario:", e.message);
+  }
+
+  try {
+    http.Request falha = new http.Request("GET", "http://127.0.0.1:1/x");
+    falha.timeout(2000);
+    falha.send();
+  } except (core.NetworkError e) {
+    print("rede: NetworkError");
+  }
+  try {
+    http.get("https://exemplo.com/");
+  } except (core.NetworkError e) {
+    print("https:", e.message);
+  }
+}

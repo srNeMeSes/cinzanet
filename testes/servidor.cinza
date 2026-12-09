@@ -1,0 +1,67 @@
+// O servidor dos testes (testes/roda.py faz as requisições): as rotas do roteador, os erros e os
+// arquivos estáticos. Grava a porta em testes/porta.txt e atende o número de requisições pedido.
+import Files;
+import Json;
+import http;
+
+class Hello : http.Route {
+  pub {
+    Hello() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, "hello, " + (req.query("name") else "world"));
+    }
+  }
+}
+
+class Echo : http.Route {
+  pub {
+    Echo() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      Json.Value v = req.json();
+      Json.Value r = Json.new_object();
+      r.set("got", v);
+      r.set("method", Json.from_text(req.method()));
+      r.set("agent", Json.from_text(req.header("user-agent") else "-"));
+      return http.json(201, r);
+    }
+  }
+}
+
+class Broken : http.Route {
+  pub {
+    Broken() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      list<i32> l;
+      return http.text(200, "" + l[3]);
+    }
+  }
+}
+
+class Bytes : http.Route {
+  pub {
+    Bytes() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.bytes(200, [0, 1, 254, 255], "application/octet-stream");
+    }
+  }
+}
+
+fn main(list<string> args) {
+  http.Router router = new http.Router();
+  router.add("GET", "/hello", new Hello());
+  router.add("POST", "/echo", new Echo());
+  router.add("GET", "/broken", new Broken());
+  router.add("GET", "/bytes", new Bytes());
+  http.Server server = new http.Server("127.0.0.1", 0);
+  server.mount("/static", "testes/publico");
+  server.start();
+  print("ouvindo na porta", server.port());
+  Files.write("testes/porta.txt", "" + server.port());
+  server.serve_count(router, cast<i32>(args[0]));
+  server.stop();
+  print("fim");
+}

@@ -1,0 +1,440 @@
+// CinzaNet: HTTP for Cinza. The client (get, post, Request), the responses (Response) and the
+// server (Server, Router, Route). The work is done by the C++ core (core.cinza); this layer is
+// written in Cinza, with the language's guarantees.
+module http;
+
+import Convert;
+import Files;
+import Json;
+import Strings;
+import core;
+
+// A response with a status the program did not accept (require_ok).
+pub error HttpError;
+
+// The name of a header, for comparing: header names ignore case (Content-Type, content-type).
+fn lower(string s) -> string {
+  return Strings.lower(s);
+}
+
+// The value of the header `name` in `headers`, ignoring the case of the name.
+fn find_header(dict<string, string> headers, string name) -> string? {
+  string wanted = lower(name);
+  for (string k in headers.keys()) {
+    if (lower(k) == wanted) {
+      return headers[k];
+    }
+  }
+  return null;
+}
+
+// ── responses ────────────────────────────────────────────────────────────────
+
+// A response: one the client received (from a server), or one a route gives back (to a client).
+// The body is text, bytes or a file; a received body stays in the C++ until it is asked for.
+pub class Response {
+  i32 status_;
+  dict<string, string> headers_;
+  string? text_;
+  list<i32>? bytes_;
+  string? file_;
+  core.Reply? reply_;
+
+  pub {
+    Response(i32 status) {
+      status_ = status;
+    }
+
+    fn status() -> i32 {
+      return status_;
+    }
+
+    // A 2xx status.
+    fn ok() -> bool {
+      return status_ >= 200 and status_ < 300;
+    }
+
+    // Throws HttpError if the status is not 2xx (a 404, a 500...): for a program that only goes
+    // on when the request worked.
+    fn require_ok() {
+      if (!ok()) {
+        throw HttpError("HTTP " + status_);
+      }
+    }
+
+    fn header(string name) -> string? {
+      return find_header(headers_, name);
+    }
+
+    fn headers() -> dict<string, string> {
+      return headers_;
+    }
+
+    fn set_header(string name, string value) {
+      if (headers_.has(name)) {
+        headers_[name] = value;
+      } else {
+        headers_.add({name, value});
+      }
+    }
+
+    // The body as text (UTF-8; a body that is not text throws, pointing to bytes()).
+    fn text() -> string {
+      if (core.Reply r = reply_) {
+        return r.text();
+      }
+      if (string t = text_) {
+        return t;
+      }
+      if (list<i32> b = bytes_) {
+        return Convert.from_bytes(b, "utf-8");
+      }
+      return "";
+    }
+
+    // The body as bytes (0 to 255 each).
+    fn bytes() -> list<i32> {
+      if (core.Reply r = reply_) {
+        return r.bytes();
+      }
+      if (list<i32> b = bytes_) {
+        return b;
+      }
+      if (string t = text_) {
+        return Convert.to_bytes(t, "utf-8");
+      }
+      list<i32> nada;
+      return nada;
+    }
+
+    // The body read as JSON.
+    fn json() -> Json.Value {
+      return Json.parse(text());
+    }
+
+    // Saves the body to a file (a received body goes straight from the C++ to the disk).
+    fn save(string path) {
+      if (core.Reply r = reply_) {
+        r.save(path);
+        return;
+      }
+      Files.write_bytes(path, bytes());
+    }
+
+    // ── for the server: how the body is sent ──
+    fn body_file() -> string? {
+      return file_;
+    }
+
+    fn body_is_bytes() -> bool {
+      return bytes_ != null;
+    }
+
+    fn set_text(string t) {
+      text_ = t;
+    }
+
+    fn set_bytes(list<i32> b) {
+      bytes_ = b;
+    }
+
+    fn set_file(string path) {
+      file_ = path;
+    }
+
+    fn set_reply(core.Reply r) {
+      reply_ = r;
+      headers_ = r.headers();
+    }
+  }
+}
+
+// A text response (text/plain; charset=utf-8).
+pub fn text(i32 status, string body) -> Response {
+  Response r = new Response(status);
+  r.set_text(body);
+  return r;
+}
+
+// A JSON response (application/json).
+pub fn json(i32 status, Json.Value v) -> Response {
+  Response r = new Response(status);
+  r.set_text(v.to_text());
+  r.set_header("Content-Type", "application/json");
+  return r;
+}
+
+// A response with bytes, of the given content type.
+pub fn bytes(i32 status, list<i32> body, string content_type) -> Response {
+  Response r = new Response(status);
+  r.set_bytes(body);
+  r.set_header("Content-Type", content_type);
+  return r;
+}
+
+// A response with the contents of a file, of the given content type.
+pub fn file(i32 status, string path, string content_type) -> Response {
+  Response r = new Response(status);
+  r.set_file(path);
+  r.set_header("Content-Type", content_type);
+  return r;
+}
+
+// ── the client ───────────────────────────────────────────────────────────────
+
+// A request to send: the method, the URL (http://), the headers, a body and the time limit.
+pub class Request {
+  string method_;
+  string url_;
+  dict<string, string> headers_;
+  string? text_;
+  list<i32>? bytes_;
+  i32 timeout_ = 0;
+
+  pub {
+    Request(string method, string url) {
+      method_ = Strings.upper(method);
+      url_ = url;
+    }
+
+    fn header(string name, string value) {
+      if (headers_.has(name)) {
+        headers_[name] = value;
+      } else {
+        headers_.add({name, value});
+      }
+    }
+
+    fn body(string text) {
+      text_ = text;
+      bytes_ = null;
+    }
+
+    fn body_bytes(list<i32> b) {
+      bytes_ = b;
+      text_ = null;
+    }
+
+    fn body_json(Json.Value v) {
+      body(v.to_text());
+      header("Content-Type", "application/json");
+    }
+
+    // The time limit, in milliseconds (0: the default, 30 s).
+    fn timeout(i32 ms) {
+      timeout_ = ms;
+    }
+
+    // Sends the request and waits for the response. A network failure throws core.NetworkError; a
+    // 404 or a 500 is a response like any other (require_ok() turns it into an error).
+    fn send() -> Response {
+      core.Reply reply = core.request(method_, url_, headers_, timeout_);
+      if (string t = text_) {
+        reply = core.request_text(method_, url_, headers_, t, timeout_);
+      } else if (list<i32> b = bytes_) {
+        reply = core.request_bytes(method_, url_, headers_, b, timeout_);
+      }
+      Response r = new Response(reply.status());
+      r.set_reply(reply);
+      return r;
+    }
+  }
+}
+
+pub fn get(string url) -> Response {
+  return new Request("GET", url).send();
+}
+
+pub fn post(string url, string body, string content_type) -> Response {
+  Request r = new Request("POST", url);
+  r.header("Content-Type", content_type);
+  r.body(body);
+  return r.send();
+}
+
+pub fn post_json(string url, Json.Value v) -> Response {
+  Request r = new Request("POST", url);
+  r.body_json(v);
+  return r.send();
+}
+
+pub fn delete(string url) -> Response {
+  return new Request("DELETE", url).send();
+}
+
+// ── the server ───────────────────────────────────────────────────────────────
+
+// A request the server received.
+pub class ServerRequest {
+  core.Incoming incoming_;
+  bool answered_ = false;
+
+  pub {
+    ServerRequest(core.Incoming incoming) {
+      incoming_ = incoming;
+    }
+
+    fn method() -> string {
+      return incoming_.method();
+    }
+
+    fn path() -> string {
+      return incoming_.path();
+    }
+
+    // A query parameter (?name=Ana), or null.
+    fn query(string name) -> string? {
+      dict<string, string> q = incoming_.query();
+      if (q.has(name)) {
+        return q[name];
+      }
+      return null;
+    }
+
+    fn header(string name) -> string? {
+      return find_header(incoming_.headers(), name);
+    }
+
+    fn headers() -> dict<string, string> {
+      return incoming_.headers();
+    }
+
+    fn text() -> string {
+      return incoming_.text();
+    }
+
+    fn bytes() -> list<i32> {
+      return incoming_.bytes();
+    }
+
+    fn json() -> Json.Value {
+      return Json.parse(incoming_.text());
+    }
+
+    // Sends the response (once).
+    fn respond(Response r) {
+      if (answered_) {
+        throw HttpError("this request was already answered");
+      }
+      answered_ = true;
+      if (string f = r.body_file()) {
+        incoming_.respond_file(r.status(), r.headers(), f);
+      } else if (r.body_is_bytes()) {
+        incoming_.respond_bytes(r.status(), r.headers(), r.bytes());
+      } else {
+        incoming_.respond_text(r.status(), r.headers(), r.text());
+      }
+    }
+  }
+}
+
+// What a route does: given a request, the response. A class of the program fulfils it.
+pub interface Route {
+  fn handle(ServerRequest req) -> Response;
+}
+
+// The routes of a server: the method and the path of each one (exact, for now).
+pub class Router {
+  list<string> methods_;
+  list<string> paths_;
+  list<Route> routes_;
+
+  pub {
+    Router() {}
+
+    fn add(string method, string path, Route route) {
+      methods_.add(Strings.upper(method));
+      paths_.add(path);
+      routes_.add(route);
+    }
+
+    // The response of the route for the request: 404 when no route has the path, 405 when one has
+    // it with another method; an error inside a route is a 500, with the error in the body.
+    fn dispatch(ServerRequest req) -> Response {
+      bool path_found = false;
+      i32 i = 0;
+      while (i < routes_.size()) {
+        if (paths_[i] == req.path()) {
+          path_found = true;
+          if (methods_[i] == req.method()) {
+            try {
+              return routes_[i].handle(req);
+            } except (Error e) {
+              return text(500, e.kind + ": " + e.message);
+            }
+          }
+        }
+        i += 1;
+      }
+      return (path_found) ? text(405, "method not allowed") else text(404, "not found");
+    }
+  }
+}
+
+// The server: start() opens the port; serve() answers forever, by the router; next() hands one
+// request to a program that drives its own loop.
+pub class Server {
+  core.Server core_;
+  bool started_ = false;
+
+  pub {
+    Server(string host, i32 port) {
+      core_ = new core.Server(host, port);
+    }
+
+    fn start() {
+      if (!started_) {
+        core_.start();
+        started_ = true;
+      }
+    }
+
+    // The port it listens on (with port 0, the one the system chose).
+    fn port() -> i32 {
+      return core_.port();
+    }
+
+    // Serves the files of `folder` under `prefix` (/static/...), straight from the C++.
+    fn mount(string prefix, string folder) {
+      core_.mount(prefix, folder);
+    }
+
+    // The next request, or null when `wait_ms` milliseconds pass without one.
+    fn next(i32 wait_ms) -> ServerRequest? {
+      start();
+      if (core.Incoming i = core_.next(wait_ms)) {
+        return new ServerRequest(i);
+      }
+      return null;
+    }
+
+    // Answers the requests by the router, forever.
+    fn serve(Router router) {
+      while (true) {
+        serve_one(router, 1000);
+      }
+    }
+
+    // Answers `count` requests by the router, then returns (for tests and short programs).
+    fn serve_count(Router router, i32 count) {
+      i32 done = 0;
+      while (done < count) {
+        if (serve_one(router, 1000)) {
+          done += 1;
+        }
+      }
+    }
+
+    fn stop() {
+      core_.stop();
+    }
+  }
+
+  fn serve_one(Router router, i32 wait_ms) -> bool {
+    if (ServerRequest req = next(wait_ms)) {
+      req.respond(router.dispatch(req));
+      return true;
+    }
+    return false;
+  }
+}

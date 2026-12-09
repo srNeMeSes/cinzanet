@@ -1,0 +1,82 @@
+# O CI do CinzaNet: a cada push, compila o núcleo e roda os testes (testes/roda.py) no Windows e no
+# Linux, com a Cinza de um release; numa tag v<versão>, cria o pacote de cada plataforma
+# (cinza ext build --empacotar) e publica o release, onde o cinza get os procura.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  # a versão da Cinza com o SDK de que o CinzaNet precisa (os bytes, o objeto opcional, a receita)
+  CINZA_VERSAO: v0.11.0
+
+jobs:
+  testes:
+    name: ${{ matrix.nome }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: Windows
+            os: windows-latest
+            pacote: windows-x64.zip
+          - nome: Linux
+            os: ubuntu-24.04
+            pacote: linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      # no Windows, o GCC do MSYS2 (o clang++ do PATH do runner é o do MSVC, que não liga com -static)
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: o compilador de C++ (Windows)
+        if: runner.os == 'Windows'
+        run: echo "CINZA_CXX=$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin/g++.exe" >> "$GITHUB_ENV"
+      - name: a Cinza
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cinza"
+          gh release download "$CINZA_VERSAO" -R srNeMeSes/Cinza_Language -p "cinza-*-${{ matrix.pacote }}" -D "$RUNNER_TEMP/cinza"
+          cd "$RUNNER_TEMP/cinza"
+          if [ "${{ runner.os }}" = Windows ]; then unzip -q cinza-*.zip; else tar -xzf cinza-*.tar.gz; fi
+          echo "$(ls -d "$RUNNER_TEMP"/cinza/cinza-*/bin)" >> "$GITHUB_PATH"
+      - name: compilar o núcleo
+        run: |
+          cinza --version
+          cinza ext build
+      - name: testes
+        run: python testes/roda.py "$(command -v cinza)"
+      - name: o pacote do release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cinza ext build --empacotar "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: pacote-${{ matrix.nome }}
+          path: dist/*.tar.gz
+
+  release:
+    name: Release no GitHub
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: testes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/*.tar.gz -R "${{ github.repository }}" --title "CinzaNet ${GITHUB_REF_NAME#v}" --notes "O pacote de cada plataforma, para o cinza get (requer github.com/${{ github.repository }} ${{ github.ref_name }} nativo)." --prerelease

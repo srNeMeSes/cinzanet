@@ -1,0 +1,5 @@
+// As opções do compilador e do ligador do CinzaNet (a receita do pacote: o cinza ext build e o
+// cinza get as usam ao compilar a fonte).
+// O cpp-httplib (cpp/httplib/) pede o Windows 10 ou mais novo e os sockets do Windows (ws2_32).
+windows: -D_WIN32_WINNT=0x0A00 -lws2_32
+linux:   -pthread
