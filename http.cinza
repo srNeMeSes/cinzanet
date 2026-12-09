@@ -13,6 +13,11 @@ import core;
 // A response with a status the program did not accept (require_ok).
 pub error HttpError;
 
+// A request a route refuses because of what the client sent (a body that is not JSON, a field that
+// is missing): the Router answers it with a 400, with the message in the body. A route throws it
+// like any error: throw http.BadRequest("the field 'name' is required").
+pub error BadRequest;
+
 // The name of a header, for comparing: header names ignore case (Content-Type, content-type).
 fn lower(string s) -> string {
   return Strings.lower(s);
@@ -269,6 +274,28 @@ pub fn post_json(string url, Json.Value v) -> Response {
   return r.send();
 }
 
+pub fn put_json(string url, Json.Value v) -> Response {
+  Request r = new Request("PUT", url);
+  r.body_json(v);
+  return r.send();
+}
+
+pub fn patch_json(string url, Json.Value v) -> Response {
+  Request r = new Request("PATCH", url);
+  r.body_json(v);
+  return r.send();
+}
+
+// A GET of a JSON API: the body read as JSON (it asks for it, with Accept: application/json). A
+// status that is not 2xx throws HttpError; a body that is not JSON, ValueError.
+pub fn get_json(string url) -> Json.Value {
+  Request r = new Request("GET", url);
+  r.header("Accept", "application/json");
+  Response resp = r.send();
+  resp.require_ok();
+  return resp.json();
+}
+
 pub fn delete(string url) -> Response {
   return new Request("DELETE", url).send();
 }
@@ -343,8 +370,16 @@ pub class ServerRequest {
       return incoming_.bytes();
     }
 
+    // The body read as JSON. A body that is not JSON (or not text) is the client's fault: it throws
+    // BadRequest, which the Router answers with a 400.
     fn json() -> Json.Value {
-      return Json.parse(incoming_.text());
+      try {
+        return Json.parse(incoming_.text());
+      } except (ValueError e) {
+        throw BadRequest("the body is not JSON: " + e.message);
+      } except (ExtensionError e) {
+        throw BadRequest("the body is not JSON: it is not UTF-8 text");
+      }
     }
 
     // Sends the response (once).
@@ -458,7 +493,8 @@ pub class Router {
     }
 
     // The response of the route for the request: 404 when no route has the path, 405 when one has
-    // it with another method; an error inside a route is a 500, with the error in the body.
+    // it with another method; a BadRequest inside a route is a 400, with its message in the body;
+    // another error is a 500, with the error in the body.
     fn dispatch(ServerRequest req) -> Response {
       list<string> path = segments(req.path());
       bool path_found = false;
@@ -484,6 +520,8 @@ pub class Router {
       req.set_route(paths_[best], best_params);
       try {
         return routes_[best].handle(req);
+      } except (BadRequest e) {
+        return text(400, e.message);
       } except (Error e) {
         return text(500, e.kind + ": " + e.message);
       }

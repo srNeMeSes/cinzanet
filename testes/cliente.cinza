@@ -81,4 +81,20 @@ fn main(list<string> args) {
   rota("parâmetro repetido", rotas, "GET", "/a/:x/b/:x");
   rota("rota repetida", rotas, "get", "/users/:name");
   rota("outro método", rotas, "POST", "/users/:id");
+
+  // os atalhos de JSON
+  Json.Value dados = http.get_json(base + "/dados");
+  print("get_json:", dados.field("accept").as_text(), dados.field("n").as_i64());
+  try {
+    http.get_json(base + "/nao-existe");
+  } except (http.HttpError e) {
+    print("get_json 404:", e.message);
+  }
+  Json.Value x = Json.new_object();
+  x.set("x", Json.from_bool(true));
+  http.Response pu = http.put_json(base + "/p", x);
+  print("put_json:", pu.status(), pu.json().field("tamanho").as_i64());
+  http.Response pj = http.patch_json(base + "/p", x);
+  print("patch_json:", pj.status(), pj.json().field("metodo").as_text(), pj.json().field("corpo").as_text(),
+        pj.json().field("tipo").as_text());
 }

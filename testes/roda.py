@@ -64,6 +64,10 @@ def testa_servidor(tls):
         ('a mais', 'GET', '/users/42/x', None, {}),
         ('param 405', 'DELETE', '/users/42', None, {}),
         ('param errado', 'GET', '/wrong/1', None, {}),
+        ('json inválido', 'POST', '/echo', b'{"a": 1,', {}),
+        ('json não utf-8', 'POST', '/echo', b'\xff\xfe', {}),
+        ('BadRequest', 'POST', '/users', b'{"age": 3}', {}),
+        ('json válido', 'POST', '/users', '{"name": "Zé"}'.encode(), {}),
     ]
     proc = subprocess.Popen([CINZA, 'testes/servidor.cinza', str(len(pedidos))] + (['tls'] if tls else []), cwd=RAIZ,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -112,6 +116,17 @@ def testa_servidor(tls):
     s, h, c = res['param errado']
     confere(f'{modo}: um parâmetro que a rota não tem é um KeyError (500)',
             s == 500 and c.decode() == "KeyError: no route parameter 'x' in the route /wrong/:id", f'{s} {c!r}')
+    s, h, c = res['json inválido']
+    confere(f'{modo}: um corpo que não é JSON é um 400, com o motivo',
+            s == 400 and c.decode().startswith('the body is not JSON: Json.parse:'), f'{s} {c!r}')
+    s, h, c = res['json não utf-8']
+    confere(f'{modo}: um corpo que não é texto também é um 400',
+            s == 400 and c == b'the body is not JSON: it is not UTF-8 text', f'{s} {c!r}')
+    s, h, c = res['BadRequest']
+    confere(f'{modo}: a rota recusa a entrada com http.BadRequest (400)',
+            s == 400 and c == b"the field 'name' is required", f'{s} {c!r}')
+    s, h, c = res['json válido']
+    confere(f'{modo}: e aceita a entrada certa', s == 201 and c.decode() == 'created Zé', f'{s} {c!r}')
     confere(f'{modo}: os arquivos montados (mount), servidos pelo C++',
             st[0] == 200 and st[2].decode('utf-8').strip() == 'arquivo estático', f'{st[0]} {st[2]!r}')
     confere(f'{modo}: termina depois das requisições pedidas', proc.returncode == 0 and 'fim' in resto,
@@ -139,7 +154,9 @@ class Eco(http.server.BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def do_GET(self):
-        if self.path == '/contagem':
+        if self.path == '/dados':
+            self.responde(200, json.dumps({'accept': self.headers.get('Accept'), 'n': 7}).encode(), 'application/json')
+        elif self.path == '/contagem':
             self.responde(200, json.dumps(Eco.contagem, sort_keys=True, separators=(',', ':')).encode(), 'application/json')
         elif self.path == '/texto':
             self.responde(200, 'olá, cliente'.encode(), extra={'X-Eco': 'sim'})
@@ -155,6 +172,11 @@ class Eco(http.server.BaseHTTPRequestHandler):
         self.conta()
         c = self.corpo()
         self.responde(200, json.dumps({'metodo': 'POST', 'corpo': c.decode('utf-8'),
+                                       'tipo': self.headers.get('Content-Type')}).encode(), 'application/json')
+
+    def do_PATCH(self):
+        c = self.corpo()
+        self.responde(200, json.dumps({'metodo': 'PATCH', 'corpo': c.decode('utf-8'),
                                        'tipo': self.headers.get('Content-Type')}).encode(), 'application/json')
 
     def do_PUT(self):
@@ -190,6 +212,10 @@ def testa_cliente():
         "parâmetro repetido: ValueError the route parameter 'x' appears twice: '/a/:x/b/:x'",
         'rota repetida: ValueError the route GET /users/:name was already added (as /users/:id)',
         'outro método: aceito',
+        'get_json: application/json 7',
+        'get_json 404: HTTP 404',
+        'put_json: 200 10',
+        'patch_json: 200 PATCH {"x":true} application/json',
     ]
     for i, linha in enumerate(esperado):
         obtida = saida[i] if i < len(saida) else None

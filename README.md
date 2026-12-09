@@ -17,18 +17,18 @@ O CinzaNet é uma **extensão em C++** da Cinza (o núcleo, sobre o
 os programas usam, com as garantias da linguagem. É também um exemplo de como escrever uma
 biblioteca nativa para a Cinza (o capítulo 28 do livro da Cinza explica o desenho).
 
-> **Versão 0.2 (prévia).** `http://` e `https://`, no cliente e no servidor. A API pode mudar até a
-> 1.0. Na próxima versão: os parâmetros no caminho das rotas (`/usuarios/:id`, abaixo; já no `main`).
+> **Versão 0.3 (prévia).** `http://` e `https://`, no cliente e no servidor; rotas com parâmetros
+> no caminho (`/usuarios/:id`); JSON nos dois lados. A API pode mudar até a 1.0.
 
 ## Instalar
 
 No `czm.mod` do seu projeto (a palavra `nativo` aceita o código C++ do pacote):
 
 ```text
-requer github.com/srNeMeSes/cinzanet v0.2.0 nativo
+requer github.com/srNeMeSes/cinzanet v0.3.0 nativo
 ```
 
-ou `cinza add github.com/srNeMeSes/cinzanet v0.2.0 --nativo`. O `cinza get` baixa o pacote da sua
+ou `cinza add github.com/srNeMeSes/cinzanet v0.3.0 --nativo`. O `cinza get` baixa o pacote da sua
 plataforma (Windows x64 ou Linux x86-64); sem ele, compila a fonte com o compilador de C++ do sistema.
 
 O HTTPS é o do [OpenSSL 3](https://www.openssl.org/). No **Windows**, ele vai dentro da DLL do pacote
@@ -69,6 +69,9 @@ fn main() {
 }
 ```
 
+- **JSON:** `http.get_json(url)` pede JSON (`Accept: application/json`), exige um 2xx (senão
+  `HttpError`) e devolve o `Json.Value`; `post_json`, `put_json` e `patch_json` enviam um valor
+  (`Content-Type: application/json`) e devolvem a resposta.
 - Um **404 ou um 500 não lança erro**: é uma resposta como as outras. `require_ok()` a transforma em
   `HttpError` quando o programa só segue com um 2xx.
 - O corpo da resposta fica no C++ até ser pedido: `text()` (UTF-8; um corpo binário lança erro, que
@@ -138,6 +141,19 @@ fn main() {
   tipo)` e `http.file(status, caminho, tipo)`; `set_header(nome, valor)` acrescenta um cabeçalho.
 - Na requisição: `method()`, `path()`, `query(nome)`, `header(nome)` (sem distinguir maiúsculas),
   `text()`, `bytes()` e `json()`.
+- **A entrada errada é um 400:** `req.json()` de um corpo que não é JSON lança `http.BadRequest`, e
+  a rota pode lançá-lo também, para recusar o que o cliente mandou; o `Router` o responde com um 400
+  e a mensagem no corpo (os outros erros continuam sendo um 500):
+
+  ```cinza
+  fn handle(http.ServerRequest req) -> http.Response {
+    Json.Value v = req.json();                      // corpo inválido: 400
+    if (Json.Value nome = v.get("nome")) {
+      return http.text(201, "criado: " + nome.as_text());
+    }
+    throw http.BadRequest("o campo 'nome' é obrigatório");
+  }
+  ```
 - **Conduzir o próprio laço:** em vez do `serve`, `servidor.next(espera_ms)` devolve a próxima
   requisição (ou `null` quando o tempo acaba), e `req.respond(resposta)` a responde.
 
@@ -164,7 +180,7 @@ paralelo. Uma requisição sem resposta em 120 s recebe um 504.
 ```console
 $ cinza ext build                       # compila o núcleo em nativo/
 $ python testes/roda.py                 # os testes: o servidor e o cliente, por HTTP e HTTPS
-$ cinza ext build --empacotar v0.2.0    # o pacote do release, em dist/
+$ cinza ext build --empacotar v0.3.0    # o pacote do release, em dist/
 ```
 
 Para compilar, o OpenSSL 3 de desenvolvimento: no Windows, o GCC do MSYS2 UCRT64 com o pacote

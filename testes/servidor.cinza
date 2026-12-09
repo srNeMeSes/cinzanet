@@ -51,6 +51,21 @@ class Bytes : http.Route {
   }
 }
 
+// a entrada recusada pela rota: um 400
+class NewUser : http.Route {
+  pub {
+    NewUser() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      Json.Value v = req.json();
+      if (Json.Value name = v.get("name")) {
+        return http.text(201, "created " + name.as_text());
+      }
+      throw http.BadRequest("the field 'name' is required");
+    }
+  }
+}
+
 // as rotas com parâmetros no caminho
 class User : http.Route {
   pub {
@@ -98,6 +113,7 @@ fn main(list<string> args) {
   router.add("POST", "/echo", new Echo());
   router.add("GET", "/broken", new Broken());
   router.add("GET", "/bytes", new Bytes());
+  router.add("POST", "/users", new NewUser());
   router.add("GET", "/users/:id", new User());
   router.add("GET", "/users/me", new Me());
   router.add("GET", "/files/:dir/:name", new FileRoute());
