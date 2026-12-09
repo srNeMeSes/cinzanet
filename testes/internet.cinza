@@ -1,0 +1,7 @@
+// Um site real por HTTPS, com as autoridades do sistema (no Windows, as do Windows); o testes/roda.py
+// o roda com CINZANET_INTERNET=1.
+import http;
+
+fn main() {
+  print(http.get("https://example.com/").status());
+}

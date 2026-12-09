@@ -1,0 +1,82 @@
+// O HTTPS do cliente e os erros do servidor HTTPS, contra os servidores do testes/roda.py:
+// args[0] o servidor HTTPS com o certificado de localhost/127.0.0.1, args[1] um com o certificado de
+// outro nome, args[2] o servidor HTTP (sem TLS) e args[3] o mesmo, pedido com https://. A autoridade
+// de teste é testes/tls/ca.pem. Cada linha impressa é conferida pelo roteiro.
+import http;
+
+fn falha(string nome, http.Request r) {
+  try {
+    r.send();
+    print(nome + ": sem erro");
+  } except (Error e) {
+    print(nome + ":", e.kind, e.message);
+  }
+}
+
+fn main(list<string> args) {
+  string seguro = args[0];
+  string outro = args[1];
+  string simples = args[2];
+  string engano = args[3];
+  string ca = "testes/tls/ca.pem";
+
+  http.Request g = new http.Request("GET", seguro + "/texto");
+  g.ca_file(ca);
+  http.Response r = g.send();
+  print("https:", r.status(), r.text(), r.header("x-eco") else "-");
+
+  http.Request p = new http.Request("POST", seguro + "/eco");
+  p.ca_file(ca);
+  p.header("Content-Type", "text/plain");
+  p.body("olá por TLS");
+  print("post https:", p.send().json().field("corpo").as_text());
+
+  falha("sem ca_file", new http.Request("GET", seguro + "/texto"));
+
+  http.Request n = new http.Request("GET", outro + "/texto");
+  n.ca_file(ca);
+  falha("nome errado", n);
+
+  http.Request h = new http.Request("GET", simples + "/texto");
+  h.ca_file(ca);
+  falha("ca em http", h);
+
+  http.Request x = new http.Request("GET", seguro + "/texto");
+  x.ca_file("testes/tls/nao_existe.pem");
+  falha("ca inexistente", x);
+
+  http.Request k = new http.Request("GET", seguro + "/texto");
+  k.ca_file("testes/tls/servidor.key");
+  falha("ca que não é certificado", k);
+
+  http.Request t = new http.Request("GET", engano + "/texto");
+  t.timeout(5000);
+  falha("https numa porta http", t);
+
+  // o servidor HTTPS: os arquivos errados e a ordem (tls e mount antes de start)
+  try {
+    new http.Server("127.0.0.1", 0).tls("testes/tls/nao_existe.pem", "testes/tls/servidor.key");
+  } except (Error e) {
+    print("tls sem arquivo:", e.message);
+  }
+  try {
+    http.Server s = new http.Server("127.0.0.1", 0);
+    s.tls("testes/tls/servidor.pem", "testes/tls/outro.key");
+    s.start();
+  } except (Error e) {
+    print("tls com a chave de outro:", e.message);
+  }
+  http.Server s = new http.Server("127.0.0.1", 0);
+  s.start();
+  try {
+    s.tls("testes/tls/servidor.pem", "testes/tls/servidor.key");
+  } except (Error e) {
+    print("tls depois do start:", e.message);
+  }
+  try {
+    s.mount("/static", "testes/publico");
+  } except (Error e) {
+    print("mount depois do start:", e.message);
+  }
+  s.stop();
+}

@@ -7,7 +7,7 @@ APIs e um servidor para escrever serviços, direto em Cinza.
 import cinzanet.http;
 
 fn main() {
-  http.Response r = http.get("http://api.exemplo.com/usuarios/1");
+  http.Response r = http.get("https://api.exemplo.com/usuarios/1");
   print(r.status(), r.json().field("nome").as_text());
 }
 ```
@@ -17,19 +17,24 @@ O CinzaNet é uma **extensão em C++** da Cinza (o núcleo, sobre o
 os programas usam, com as garantias da linguagem. É também um exemplo de como escrever uma
 biblioteca nativa para a Cinza (o capítulo 28 do livro da Cinza explica o desenho).
 
-> **Versão 0.1 (prévia).** Só `http://` por enquanto; o `https://` vem na próxima versão. A API pode
-> mudar até a 1.0.
+> **Versão 0.2 (prévia).** `http://` e `https://`, no cliente e no servidor. A API pode mudar até a
+> 1.0.
 
 ## Instalar
 
 No `czm.mod` do seu projeto (a palavra `nativo` aceita o código C++ do pacote):
 
 ```text
-requer github.com/srNeMeSes/cinzanet v0.1.0 nativo
+requer github.com/srNeMeSes/cinzanet v0.2.0 nativo
 ```
 
-ou `cinza add github.com/srNeMeSes/cinzanet v0.1.0 --nativo`. O `cinza get` baixa o pacote da sua
+ou `cinza add github.com/srNeMeSes/cinzanet v0.2.0 --nativo`. O `cinza get` baixa o pacote da sua
 plataforma (Windows x64 ou Linux x86-64); sem ele, compila a fonte com o compilador de C++ do sistema.
+
+O HTTPS é o do [OpenSSL 3](https://www.openssl.org/). No **Windows**, ele vai dentro da DLL do pacote
+(nada a instalar). No **Linux**, o pacote usa o `libssl.so.3` do sistema, que recebe as atualizações
+de segurança da distribuição: ele já vem no Ubuntu 22.04, no Debian 12, no Fedora, no RHEL 9 e nos
+mais novos.
 
 ## O cliente
 
@@ -70,6 +75,24 @@ fn main() {
   aponta o `bytes()`), `bytes()` (uma `list<i32>` de 0 a 255), `json()` ou `save(caminho)`, que grava
   direto no disco — o jeito certo para um arquivo grande.
 
+### HTTPS no cliente
+
+Uma URL `https://` funciona como uma `http://`. O certificado do servidor é **sempre conferido**: ele
+precisa ser de uma autoridade em que o sistema confia (no Windows, as do próprio Windows; no Linux, as
+da distribuição), estar no prazo e ser para o nome da URL. Um certificado recusado é um
+`core.NetworkError`, que diz o motivo.
+
+Para um servidor com uma autoridade própria (uma rede interna, um servidor de testes), `ca_file`
+troca as autoridades do sistema pelas de um arquivo PEM:
+
+```cinza
+http.Request r = new http.Request("GET", "https://interno.empresa:8443/status");
+r.ca_file("certs/autoridade-interna.pem");
+http.Response resp = r.send();
+```
+
+Não há como desligar a conferência: um certificado que não confere é um erro, não um aviso.
+
 ## O servidor
 
 ```cinza
@@ -106,6 +129,19 @@ fn main() {
 - **Conduzir o próprio laço:** em vez do `serve`, `servidor.next(espera_ms)` devolve a próxima
   requisição (ou `null` quando o tempo acaba), e `req.respond(resposta)` a responde.
 
+### HTTPS no servidor
+
+`tls(certificado, chave)`, antes de começar a servir: os dois arquivos em PEM (o certificado com a
+cadeia, se houver, e a chave dele, sem senha). O resto do servidor não muda.
+
+```cinza
+http.Server servidor = new http.Server("0.0.0.0", 8443);
+servidor.tls("certs/servidor.pem", "certs/servidor.key");
+servidor.serve(rotas);
+```
+
+O `tls` e o `mount` vêm antes do `start()` (ou do primeiro `next`/`serve`, que o chamam).
+
 **Como funciona por dentro, e o limite.** As threads do C++ aceitam as conexões e leem as
 requisições; o programa Cinza as atende **uma por vez** (a Cinza não tem concorrência), e uma rota
 lenta segura as outras. Os arquivos montados (`mount`) não passam pelo programa: o C++ os serve em
@@ -115,13 +151,21 @@ paralelo. Uma requisição sem resposta em 120 s recebe um 504.
 
 ```console
 $ cinza ext build                       # compila o núcleo em nativo/
-$ python testes/roda.py                 # os testes: o servidor e o cliente, contra o Python
-$ cinza ext build --empacotar v0.1.0    # o pacote do release, em dist/
+$ python testes/roda.py                 # os testes: o servidor e o cliente, por HTTP e HTTPS
+$ cinza ext build --empacotar v0.2.0    # o pacote do release, em dist/
 ```
 
-O `cpp/opcoes.txt` é a receita do compilador (no Windows, os sockets: `-lws2_32`). O cpp-httplib vai
-em `cpp/httplib/`, na versão de `cpp/httplib/VERSAO`.
+Para compilar, o OpenSSL 3 de desenvolvimento: no Windows, o GCC do MSYS2 UCRT64 com o pacote
+`mingw-w64-ucrt-x86_64-openssl` (`CINZA_CXX` apontando para o `g++` dele, e a pasta `ucrt64/bin` no
+`PATH`); no Linux, o `libssl-dev` (Debian, Ubuntu) ou o `openssl-devel` (Fedora, RHEL). Com
+`CINZANET_INTERNET=1`, o `roda.py` também faz um GET num site real por HTTPS.
+
+O `cpp/opcoes.txt` é a receita do compilador (os sockets e o OpenSSL de cada sistema). O cpp-httplib
+vai em `cpp/httplib/`, na versão de `cpp/httplib/VERSAO`. Os certificados dos testes estão em
+`testes/tls/` (feitos pelo `gera.sh` de lá; só para os testes).
 
 ## Licença
 
-MIT ([LICENSE](LICENSE)). O cpp-httplib também é MIT ([cpp/httplib/LICENSE](cpp/httplib/LICENSE)).
+MIT ([LICENSE](LICENSE)). O cpp-httplib também é MIT ([cpp/httplib/LICENSE](cpp/httplib/LICENSE)). O
+OpenSSL é Apache 2.0 ([cpp/openssl/LICENSE](cpp/openssl/LICENSE)); no Windows ele vai dentro da DLL, e
+a licença dele vai no pacote (`OPENSSL-LICENSE.txt`).

@@ -1,5 +1,10 @@
 // As opções do compilador e do ligador do CinzaNet (a receita do pacote: o cinza ext build e o
 // cinza get as usam ao compilar a fonte).
 // O cpp-httplib (cpp/httplib/) pede o Windows 10 ou mais novo e os sockets do Windows (ws2_32).
-windows: -D_WIN32_WINNT=0x0A00 -lws2_32
-linux:   -pthread
+// O HTTPS é o do OpenSSL 3: no Windows, estático dentro da DLL (o MSYS2 UCRT64, com o pacote
+// mingw-w64-ucrt-x86_64-openssl; crypt32 para as autoridades do Windows); no Linux, o libssl.so.3 do
+// sistema (para compilar, o libssl-dev ou o openssl-devel).
+// -s: sem os símbolos de depuração (no Windows, a DLL com o OpenSSL cai de 12 MB para 8 MB)
+todas:   -s
+windows: -D_WIN32_WINNT=0x0A00 -lssl -lcrypto -lcrypt32 -lws2_32 -lbcrypt -luser32 -ladvapi32
+linux:   -pthread -lssl -lcrypto

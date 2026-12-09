@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Os testes do CinzaNet: o servidor da Cinza (testes/servidor.cinza) atendendo requisições do
-Python, e o cliente da Cinza (testes/cliente.cinza) contra um servidor de eco do Python.
+Python, por HTTP e por HTTPS, e o cliente da Cinza (testes/cliente.cinza, testes/cliente_tls.cinza)
+contra servidores de eco do Python. Os certificados de teste estão em testes/tls/.
 
 Uso: python testes/roda.py [caminho do cinza]   (da raiz do projeto, depois de cinza ext build)
-Sem o caminho, usa o `cinza` do PATH. Sai com 1 se algum teste falhar.
+Sem o caminho, usa o `cinza` do PATH. Sai com 1 se algum teste falhar. Com CINZANET_INTERNET=1,
+também um GET num site real por HTTPS (as autoridades do sistema).
 """
 import http.server
 import json
+import os
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -18,6 +22,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 CINZA = sys.argv[1] if len(sys.argv) > 1 else (shutil.which('cinza') or 'cinza')
+TLS = RAIZ / 'testes' / 'tls'
+CONFIA = ssl.create_default_context(cafile=str(TLS / 'ca.pem'))   # o lado do Python confia na autoridade de teste
 falhas = 0
 
 
@@ -31,7 +37,7 @@ def confere(nome, ok, detalhe=''):
 def pede(metodo, url, corpo=None, cabecalhos=None):
     req = urllib.request.Request(url, data=corpo, method=metodo, headers=cabecalhos or {})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=15, context=CONFIA if url.startswith('https') else None) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
@@ -39,7 +45,8 @@ def pede(metodo, url, corpo=None, cabecalhos=None):
 
 # ── o servidor da Cinza ──────────────────────────────────────────────────────
 
-def testa_servidor():
+def testa_servidor(tls):
+    modo = 'servidor https' if tls else 'servidor'
     porta_txt = RAIZ / 'testes' / 'porta.txt'
     porta_txt.unlink(missing_ok=True)
     pedidos = [
@@ -51,19 +58,19 @@ def testa_servidor():
         ('404', 'GET', '/nada', None, {}),
         ('405', 'POST', '/hello', b'x', {}),
     ]
-    proc = subprocess.Popen([CINZA, 'testes/servidor.cinza', str(len(pedidos))], cwd=RAIZ,
+    proc = subprocess.Popen([CINZA, 'testes/servidor.cinza', str(len(pedidos))] + (['tls'] if tls else []), cwd=RAIZ,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         # a primeira linha aparece antes de o servidor esperar (a saída num pipe: o print é esvaziado
         # antes de cada chamada à extensão)
         primeira = proc.stdout.readline().decode('utf-8', 'replace').strip()
-        confere('servidor: a primeira linha aparece enquanto ele espera', primeira.startswith('ouvindo na porta'),
+        confere(f'{modo}: a primeira linha aparece enquanto ele espera', primeira.startswith('ouvindo na porta'),
                 repr(primeira))
         for _ in range(100):
             if porta_txt.exists() and porta_txt.read_text().strip():
                 break
             time.sleep(0.1)
-        base = f'http://127.0.0.1:{porta_txt.read_text().strip()}'
+        base = f'{"https" if tls else "http"}://127.0.0.1:{porta_txt.read_text().strip()}'
         st = pede('GET', base + '/static/leia.txt')   # o C++ serve sozinho: não conta nas requisições
         res = {nome: pede(m, base + c, corpo, cab) for nome, m, c, corpo, cab in pedidos}
         proc.wait(timeout=30)
@@ -72,30 +79,35 @@ def testa_servidor():
         if proc.poll() is None:
             proc.kill()
     s, h, c = res['hello']
-    confere('servidor: GET com parâmetro de consulta', s == 200 and c.decode() == 'hello, Ana', f'{s} {c!r}')
+    confere(f'{modo}: GET com parâmetro de consulta', s == 200 and c.decode() == 'hello, Ana', f'{s} {c!r}')
     s, h, c = res['hello sem nome']
-    confere('servidor: o parâmetro que falta (else)', s == 200 and c.decode() == 'hello, world', f'{s} {c!r}')
+    confere(f'{modo}: o parâmetro que falta (else)', s == 200 and c.decode() == 'hello, world', f'{s} {c!r}')
     s, h, c = res['echo json']
     j = json.loads(c) if s == 201 else {}
-    confere('servidor: POST com JSON, a resposta JSON e o cabeçalho',
+    confere(f'{modo}: POST com JSON, a resposta JSON e o cabeçalho',
             s == 201 and h.get('Content-Type') == 'application/json' and j.get('got') == {'a': [1, 'ç']} and
             j.get('method') == 'POST' and j.get('agent') == 'teste', f'{s} {h.get("Content-Type")} {c!r}')
     s, h, c = res['broken']
-    confere('servidor: um erro dentro da rota é um 500, com o erro', s == 500 and b'IndexError' in c, f'{s} {c!r}')
+    confere(f'{modo}: um erro dentro da rota é um 500, com o erro', s == 500 and b'IndexError' in c, f'{s} {c!r}')
     s, h, c = res['bytes']
-    confere('servidor: bytes', s == 200 and c == bytes([0, 1, 254, 255]), f'{s} {c!r}')
-    confere('servidor: 404 e 405', res['404'][0] == 404 and res['405'][0] == 405, f'{res["404"][0]} {res["405"][0]}')
-    confere('servidor: os arquivos montados (mount), servidos pelo C++',
+    confere(f'{modo}: bytes', s == 200 and c == bytes([0, 1, 254, 255]), f'{s} {c!r}')
+    confere(f'{modo}: 404 e 405', res['404'][0] == 404 and res['405'][0] == 405, f'{res["404"][0]} {res["405"][0]}')
+    confere(f'{modo}: os arquivos montados (mount), servidos pelo C++',
             st[0] == 200 and st[2].decode('utf-8').strip() == 'arquivo estático', f'{st[0]} {st[2]!r}')
-    confere('servidor: termina depois das requisições pedidas', proc.returncode == 0 and 'fim' in resto,
+    confere(f'{modo}: termina depois das requisições pedidas', proc.returncode == 0 and 'fim' in resto,
             f'{proc.returncode} {resto!r} {proc.stderr.read().decode("utf-8", "replace")[-300:]!r}')
 
 
 # ── o cliente da Cinza ───────────────────────────────────────────────────────
 
 class Eco(http.server.BaseHTTPRequestHandler):
+    contagem = {}
+
     def log_message(self, *a):
         pass
+
+    def conta(self):
+        Eco.contagem[self.command] = Eco.contagem.get(self.command, 0) + 1
 
     def responde(self, status, corpo, tipo='text/plain; charset=utf-8', extra=None):
         self.send_response(status)
@@ -107,7 +119,9 @@ class Eco(http.server.BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def do_GET(self):
-        if self.path == '/texto':
+        if self.path == '/contagem':
+            self.responde(200, json.dumps(Eco.contagem, sort_keys=True, separators=(',', ':')).encode(), 'application/json')
+        elif self.path == '/texto':
             self.responde(200, 'olá, cliente'.encode(), extra={'X-Eco': 'sim'})
         elif self.path == '/binario':
             self.responde(200, bytes([0, 255, 128]), 'application/octet-stream')
@@ -118,17 +132,20 @@ class Eco(http.server.BaseHTTPRequestHandler):
         return self.rfile.read(int(self.headers.get('Content-Length') or 0))
 
     def do_POST(self):
+        self.conta()
         c = self.corpo()
         self.responde(200, json.dumps({'metodo': 'POST', 'corpo': c.decode('utf-8'),
                                        'tipo': self.headers.get('Content-Type')}).encode(), 'application/json')
 
     def do_PUT(self):
+        self.conta()
         c = self.corpo()
         self.responde(200, json.dumps({'tamanho': len(c), 'x_teste': self.headers.get('X-Teste'),
                                        'bytes': list(c)}).encode(), 'application/json')
 
 
 def testa_cliente():
+    Eco.contagem = {}
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Eco)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -146,7 +163,8 @@ def testa_cliente():
         'binario: [0, 255, 128]',
         'text de binario: core.Reply.text: o corpo não é texto UTF-8 (3 bytes): leia-o com bytes(), ou grave-o com save()',
         'rede: NetworkError',
-        'https: https:// ainda não é suportado nesta versão do CinzaNet (só http://): \'https://exemplo.com/\'',
+        'url: a URL precisa começar com http:// ou https://: \'ftp://exemplo.com/\'',
+        'uma requisição por envio: {"POST":1,"PUT":1}',
     ]
     for i, linha in enumerate(esperado):
         obtida = saida[i] if i < len(saida) else None
@@ -155,7 +173,67 @@ def testa_cliente():
             f'{p.returncode} {p.stderr.decode("utf-8", "replace")[-400:]!r}')
 
 
-testa_servidor()
+def servidor_tls(certificado):
+    """Um servidor de eco do Python por HTTPS, com um dos certificados de teste"""
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Eco)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(TLS / f'{certificado}.pem'), str(TLS / f'{certificado}.key'))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.handle_error = lambda *a: None   # o cliente que recusa o certificado corta a conexão: o esperado
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def testa_cliente_tls():
+    seguro, outro = servidor_tls('servidor'), servidor_tls('outro')
+    simples = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Eco)
+    threading.Thread(target=simples.serve_forever, daemon=True).start()
+    try:
+        p = subprocess.run([CINZA, 'testes/cliente_tls.cinza', f'https://127.0.0.1:{seguro.server_address[1]}',
+                            f'https://127.0.0.1:{outro.server_address[1]}', f'http://127.0.0.1:{simples.server_address[1]}',
+                            f'https://127.0.0.1:{simples.server_address[1]}'],
+                           cwd=RAIZ, capture_output=True, timeout=120)
+    finally:
+        for s in (seguro, outro, simples):
+            s.shutdown()
+    saida = p.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').splitlines()
+    # (o começo da linha, o que ela precisa conter)
+    esperado = [
+        ('https: 200 olá, cliente sim', ''),
+        ('post https: olá por TLS', ''),
+        ('sem ca_file: core.NetworkError', 'o certificado do servidor não foi aceito'),
+        ('nome errado: core.NetworkError', 'o certificado do servidor não é para este nome'),
+        ('ca em http: ExtensionError', 'ca_file() vale só para https://'),
+        ('ca inexistente: ExtensionError', "não foi possível ler a autoridade (ca_file) 'testes/tls/nao_existe.pem'"),
+        ('ca que não é certificado: ExtensionError',
+         "'testes/tls/servidor.key' não é a autoridade (ca_file) no formato PEM (-----BEGIN CERTIFICATE-----)"),
+        ('https numa porta http: core.NetworkError', 'a conexão segura (TLS) falhou'),
+        ('tls sem arquivo:', "não foi possível ler o certificado 'testes/tls/nao_existe.pem'"),
+        ('tls com a chave de outro:', "o certificado 'testes/tls/servidor.pem' e a chave 'testes/tls/outro.key' não servem juntos"),
+        ('tls depois do start:', 'tls() vem antes de start()'),
+        ('mount depois do start:', 'mount() vem antes de start()'),
+    ]
+    for i, (comeco, contem) in enumerate(esperado):
+        obtida = saida[i] if i < len(saida) else ''
+        confere('cliente https: ' + comeco.split(':')[0], obtida.startswith(comeco) and contem in obtida,
+                f'esperado {comeco!r} com {contem!r}, obtido {obtida!r}')
+    confere('cliente https: termina sem erro', p.returncode == 0 and len(saida) == len(esperado),
+            f'{p.returncode} {saida[len(esperado):]!r} {p.stderr.decode("utf-8", "replace")[-400:]!r}')
+
+
+def testa_internet():
+    """As autoridades do sistema (no Windows, as do Windows): um site real, por HTTPS"""
+    p = subprocess.run([CINZA, 'testes/internet.cinza'], cwd=RAIZ, capture_output=True, timeout=120)
+    saida = p.stdout.decode('utf-8', 'replace').strip()
+    confere('internet: um site real por HTTPS, pelas autoridades do sistema', p.returncode == 0 and saida == '200',
+            f'{p.returncode} {saida!r} {p.stderr.decode("utf-8", "replace")[-400:]!r}')
+
+
+testa_servidor(False)
+testa_servidor(True)
 testa_cliente()
+testa_cliente_tls()
+if os.environ.get('CINZANET_INTERNET') == '1':
+    testa_internet()
 print(f'\n{"tudo certo" if falhas == 0 else str(falhas) + " falha(s)"}')
 sys.exit(1 if falhas else 0)

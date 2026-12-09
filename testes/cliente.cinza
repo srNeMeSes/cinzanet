@@ -46,8 +46,11 @@ fn main(list<string> args) {
     print("rede: NetworkError");
   }
   try {
-    http.get("https://exemplo.com/");
+    http.get("ftp://exemplo.com/");
   } except (core.NetworkError e) {
-    print("https:", e.message);
+    print("url:", e.message);
   }
+
+  // cada envio é uma requisição só (na 0.1.0, um corpo fazia o send() enviar duas)
+  print("uma requisição por envio:", http.get(base + "/contagem").text());
 }

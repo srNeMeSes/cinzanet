@@ -36,7 +36,8 @@ jobs:
         id: msys2
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
+          # o OpenSSL 3 do HTTPS: estático, dentro da DLL
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
       - name: o compilador de C++ (Windows)
         if: runner.os == 'Windows'
         # e a pasta dele no PATH: fora do terminal do MSYS2, o g++ não acha as DLLs dos programas que ele
@@ -45,6 +46,10 @@ jobs:
           bin="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin"
           echo "CINZA_CXX=$bin/g++.exe" >> "$GITHUB_ENV"
           echo "$bin" >> "$GITHUB_PATH"
+      - name: o OpenSSL (Linux)
+        if: runner.os == 'Linux'
+        # o HTTPS liga o libssl.so.3 do sistema
+        run: sudo apt-get install -y --no-install-recommends libssl-dev
       - name: a Cinza
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,10 +64,16 @@ jobs:
           cinza --version
           cinza ext build
       - name: testes
+        # com um site real por HTTPS: as autoridades do sistema (no Windows, as do Windows)
+        env:
+          CINZANET_INTERNET: "1"
         run: python testes/roda.py "$(command -v cinza)"
       - name: o pacote do release
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cinza ext build --empacotar "${{ github.ref_name }}"
+        # no Windows, o OpenSSL vai dentro da DLL: a licença dele vai no pacote
+        run: |
+          if [ "${{ runner.os }}" = Windows ]; then cp cpp/openssl/LICENSE nativo/OPENSSL-LICENSE.txt; fi
+          cinza ext build --empacotar "${{ github.ref_name }}"
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:

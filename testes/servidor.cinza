@@ -1,5 +1,6 @@
 // O servidor dos testes (testes/roda.py faz as requisições): as rotas do roteador, os erros e os
-// arquivos estáticos. Grava a porta em testes/porta.txt e atende o número de requisições pedido.
+// arquivos estáticos. Grava a porta em testes/porta.txt e atende o número de requisições pedido
+// (args[0]); com args[1] == "tls", por HTTPS, com o certificado de teste (testes/tls/).
 import Files;
 import Json;
 import http;
@@ -58,6 +59,9 @@ fn main(list<string> args) {
   router.add("GET", "/bytes", new Bytes());
   http.Server server = new http.Server("127.0.0.1", 0);
   server.mount("/static", "testes/publico");
+  if (args.size() > 1 and args[1] == "tls") {
+    server.tls("testes/tls/servidor.pem", "testes/tls/servidor.key");
+  }
   server.start();
   print("ouvindo na porta", server.port());
   Files.write("testes/porta.txt", "" + server.port());

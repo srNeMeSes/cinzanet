@@ -19,13 +19,15 @@ pub extern class Reply {
   }
 }
 
-// One whole request: the method, the URL (http://), the headers, a body (text or bytes) and the
-// time limit in milliseconds (0: the default, 30 s).
-pub extern fn request(string method, string url, const dict<string, string> headers, i32 timeout_ms) -> Reply;
+// One whole request: the method, the URL (http:// or https://), the headers, a body (text or
+// bytes), the certificate authorities to trust ("": the system's) and the time limit in
+// milliseconds (0: the default, 30 s).
+pub extern fn request(string method, string url, const dict<string, string> headers, string ca_file,
+                      i32 timeout_ms) -> Reply;
 pub extern fn request_text(string method, string url, const dict<string, string> headers, string body,
-                           i32 timeout_ms) -> Reply;
+                           string ca_file, i32 timeout_ms) -> Reply;
 pub extern fn request_bytes(string method, string url, const dict<string, string> headers,
-                            const list<i32> body, i32 timeout_ms) -> Reply;
+                            const list<i32> body, string ca_file, i32 timeout_ms) -> Reply;
 
 // ── the server ───────────────────────────────────────────────────────────────
 
@@ -46,10 +48,12 @@ pub extern class Incoming {
 }
 
 // The server: the C++ threads accept the connections and queue the requests; next() hands the
-// program the next one (or null when the wait, in milliseconds, runs out).
+// program the next one (or null when the wait, in milliseconds, runs out). tls() (HTTPS) and mount()
+// come before start().
 pub extern class Server {
   pub {
     Server(string host, i32 port);
+    fn tls(string cert_file, string key_file);
     fn start();
     fn port() -> i32;
     fn mount(string prefix, string folder);

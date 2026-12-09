@@ -182,13 +182,16 @@ pub fn file(i32 status, string path, string content_type) -> Response {
 
 // ── the client ───────────────────────────────────────────────────────────────
 
-// A request to send: the method, the URL (http://), the headers, a body and the time limit.
+// A request to send: the method, the URL (http:// or https://), the headers, a body and the time
+// limit. With https://, the server's certificate is checked against the authorities the system
+// trusts (ca_file() trusts those of a file instead).
 pub class Request {
   string method_;
   string url_;
   dict<string, string> headers_;
   string? text_;
   list<i32>? bytes_;
+  string ca_file_ = "";
   i32 timeout_ = 0;
 
   pub {
@@ -225,15 +228,22 @@ pub class Request {
       timeout_ = ms;
     }
 
+    // Trusts the certificate authorities of a PEM file instead of the system's (an internal
+    // authority, a test server); only for https://.
+    fn ca_file(string path) {
+      ca_file_ = path;
+    }
+
     // Sends the request and waits for the response. A network failure throws core.NetworkError; a
     // 404 or a 500 is a response like any other (require_ok() turns it into an error).
     fn send() -> Response {
-      core.Reply reply = core.request(method_, url_, headers_, timeout_);
+      core.Reply? sent = null;
       if (string t = text_) {
-        reply = core.request_text(method_, url_, headers_, t, timeout_);
+        sent = core.request_text(method_, url_, headers_, t, ca_file_, timeout_);
       } else if (list<i32> b = bytes_) {
-        reply = core.request_bytes(method_, url_, headers_, b, timeout_);
+        sent = core.request_bytes(method_, url_, headers_, b, ca_file_, timeout_);
       }
+      core.Reply reply = sent else core.request(method_, url_, headers_, ca_file_, timeout_);
       Response r = new Response(reply.status());
       r.set_reply(reply);
       return r;
@@ -394,7 +404,14 @@ pub class Server {
       return core_.port();
     }
 
-    // Serves the files of `folder` under `prefix` (/static/...), straight from the C++.
+    // HTTPS: the certificate (with its chain, if any) and its private key, PEM files. Before
+    // start().
+    fn tls(string cert_file, string key_file) {
+      core_.tls(cert_file, key_file);
+    }
+
+    // Serves the files of `folder` under `prefix` (/static/...), straight from the C++. Before
+    // start().
     fn mount(string prefix, string folder) {
       core_.mount(prefix, folder);
     }
