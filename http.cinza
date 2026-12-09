@@ -6,6 +6,7 @@ module http;
 import Convert;
 import Files;
 import Json;
+import Lists;
 import Strings;
 import core;
 
@@ -278,6 +279,8 @@ pub fn delete(string url) -> Response {
 pub class ServerRequest {
   core.Incoming incoming_;
   bool answered_ = false;
+  dict<string, string> params_;
+  string pattern_ = "";
 
   pub {
     ServerRequest(core.Incoming incoming) {
@@ -290,6 +293,29 @@ pub class ServerRequest {
 
     fn path() -> string {
       return incoming_.path();
+    }
+
+    // A parameter of the route's path: with the route "/users/:id", the request "/users/42" has
+    // param("id") == "42". A name that is not in the route throws KeyError.
+    fn param(string name) -> string {
+      if (params_.has(name)) {
+        return params_[name];
+      }
+      if (pattern_ == "") {
+        throw KeyError("no route parameter '" + name + "': the request did not come through a Router");
+      }
+      throw KeyError("no route parameter '" + name + "' in the route " + pattern_);
+    }
+
+    // All the parameters of the route's path.
+    fn params() -> dict<string, string> {
+      return params_;
+    }
+
+    // Used by the Router: the route that matched and its parameters.
+    fn set_route(string pattern, dict<string, string> params) {
+      pattern_ = pattern;
+      params_ = params;
     }
 
     // A query parameter (?name=Ana), or null.
@@ -343,40 +369,124 @@ pub interface Route {
   fn handle(ServerRequest req) -> Response;
 }
 
-// The routes of a server: the method and the path of each one (exact, for now).
+// The segments of a path: "/users/42" → ["users", "42"]; "/" → [""]; "/users/" → ["users", ""].
+fn segments(string path) -> list<string> {
+  return Strings.split(Strings.slice(path, 1, path.size()), "/");
+}
+
+// A segment of a route that is a parameter (":id").
+fn is_param(string segment) -> bool {
+  return Strings.starts_with(segment, ":");
+}
+
+// The parameters of a request's path by a route's pattern, or null when the path does not match:
+// the same number of segments, the fixed ones equal, each parameter a non-empty segment.
+fn match(list<string> pattern, list<string> path) -> dict<string, string>? {
+  if (pattern.size() != path.size()) {
+    return null;
+  }
+  dict<string, string> params;
+  i32 i = 0;
+  while (i < pattern.size()) {
+    string p = pattern[i];
+    if (is_param(p)) {
+      if (path[i] == "") {
+        return null;
+      }
+      params.add({Strings.slice(p, 1, p.size()), path[i]});
+    } else if (p != path[i]) {
+      return null;
+    }
+    i += 1;
+  }
+  return params;
+}
+
+// The shape of a pattern, for finding repeated routes: "/users/:id" and "/users/:name" are the same.
+fn shape(list<string> pattern) -> string {
+  list<string> parts;
+  for (string p in pattern) {
+    parts.add((is_param(p)) ? ":" else p);
+  }
+  return Strings.join(parts, "/");
+}
+
+// The routes of a server: the method and the path of each one. A segment that starts with ":" is a
+// parameter (/users/:id matches /users/42, and the route reads it with req.param("id")). When more
+// than one route matches, the one with more fixed segments wins (/users/me over /users/:id).
 pub class Router {
   list<string> methods_;
   list<string> paths_;
+  list<list<string>> patterns_;
   list<Route> routes_;
 
   pub {
     Router() {}
 
+    // Adds a route. The path starts with "/"; each parameter has a name, once per path; the same
+    // method with the same path (even with other parameter names) is an error.
     fn add(string method, string path, Route route) {
-      methods_.add(Strings.upper(method));
+      if (!Strings.starts_with(path, "/")) {
+        throw ValueError("the path of a route starts with '/': '" + path + "'");
+      }
+      string m = Strings.upper(method);
+      list<string> pattern = segments(path);
+      list<string> names;
+      for (string p in pattern) {
+        if (is_param(p)) {
+          string name = Strings.slice(p, 1, p.size());
+          if (name == "") {
+            throw ValueError("a route parameter needs a name (':id'): '" + path + "'");
+          }
+          if (Lists.contains(names, name)) {
+            throw ValueError("the route parameter '" + name + "' appears twice: '" + path + "'");
+          }
+          names.add(name);
+        }
+      }
+      i32 i = 0;
+      while (i < routes_.size()) {
+        if (methods_[i] == m and shape(patterns_[i]) == shape(pattern)) {
+          throw ValueError("the route " + m + " " + path + " was already added (as " + paths_[i] + ")");
+        }
+        i += 1;
+      }
+      methods_.add(m);
       paths_.add(path);
+      patterns_.add(pattern);
       routes_.add(route);
     }
 
     // The response of the route for the request: 404 when no route has the path, 405 when one has
     // it with another method; an error inside a route is a 500, with the error in the body.
     fn dispatch(ServerRequest req) -> Response {
+      list<string> path = segments(req.path());
       bool path_found = false;
+      i32 best = -1;
+      i32 best_fixed = -1;
+      dict<string, string> best_params;
       i32 i = 0;
       while (i < routes_.size()) {
-        if (paths_[i] == req.path()) {
+        if (dict<string, string> params = match(patterns_[i], path)) {
           path_found = true;
-          if (methods_[i] == req.method()) {
-            try {
-              return routes_[i].handle(req);
-            } except (Error e) {
-              return text(500, e.kind + ": " + e.message);
-            }
+          i32 fixed = patterns_[i].size() - params.size();
+          if (methods_[i] == req.method() and fixed > best_fixed) {
+            best = i;
+            best_fixed = fixed;
+            best_params = params;
           }
         }
         i += 1;
       }
-      return (path_found) ? text(405, "method not allowed") else text(404, "not found");
+      if (best < 0) {
+        return (path_found) ? text(405, "method not allowed") else text(404, "not found");
+      }
+      req.set_route(paths_[best], best_params);
+      try {
+        return routes_[best].handle(req);
+      } except (Error e) {
+        return text(500, e.kind + ": " + e.message);
+      }
     }
   }
 }

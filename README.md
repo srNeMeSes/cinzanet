@@ -18,7 +18,7 @@ os programas usam, com as garantias da linguagem. É também um exemplo de como 
 biblioteca nativa para a Cinza (o capítulo 28 do livro da Cinza explica o desenho).
 
 > **Versão 0.2 (prévia).** `http://` e `https://`, no cliente e no servidor. A API pode mudar até a
-> 1.0.
+> 1.0. Na próxima versão: os parâmetros no caminho das rotas (`/usuarios/:id`, abaixo; já no `main`).
 
 ## Instalar
 
@@ -122,6 +122,18 @@ fn main() {
   o roteador chama o `handle` do objeto). O `Router` acha a rota pelo método e pelo caminho: sem
   ela, 404; com o caminho e outro método, 405; **um erro dentro de uma rota é um 500**, com o erro no
   corpo, e o servidor continua.
+- **Parâmetros no caminho:** um trecho que começa com `:` casa com qualquer trecho não vazio, e a
+  rota o lê com `req.param(nome)` (já decodificado: `%20` vira espaço). Quando mais de uma rota casa,
+  vence a com mais trechos fixos, seja qual for a ordem do `add`:
+
+  ```cinza
+  rotas.add("GET", "/usuarios/:id", new Usuario());   // /usuarios/42 → req.param("id") == "42"
+  rotas.add("GET", "/usuarios/eu", new Eu());         // /usuarios/eu vem para esta
+  ```
+
+  `req.param` de um nome que a rota não tem é um `KeyError`; `req.params()` dá todos. O `add` recusa
+  (`ValueError`) um caminho sem `/` no começo, um parâmetro sem nome ou repetido e uma rota
+  repetida (o mesmo método e o mesmo caminho, mesmo com outros nomes de parâmetro).
 - As respostas: `http.text(status, texto)`, `http.json(status, valor)`, `http.bytes(status, bytes,
   tipo)` e `http.file(status, caminho, tipo)`; `set_header(nome, valor)` acrescenta um cabeçalho.
 - Na requisição: `method()`, `path()`, `query(nome)`, `header(nome)` (sem distinguir maiúsculas),

@@ -4,6 +4,26 @@ import Json;
 import core;
 import http;
 
+class Nada : http.Route {
+  pub {
+    Nada() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, "");
+    }
+  }
+}
+
+// as rotas que o Router.add recusa
+fn rota(string nome, http.Router r, string metodo, string caminho) {
+  try {
+    r.add(metodo, caminho, new Nada());
+    print(nome + ": aceito");
+  } except (Error e) {
+    print(nome + ":", e.kind, e.message);
+  }
+}
+
 fn main(list<string> args) {
   string base = args[0];
 
@@ -53,4 +73,12 @@ fn main(list<string> args) {
 
   // cada envio é uma requisição só (na 0.1.0, um corpo fazia o send() enviar duas)
   print("uma requisição por envio:", http.get(base + "/contagem").text());
+
+  http.Router rotas = new http.Router();
+  rotas.add("GET", "/users/:id", new Nada());
+  rota("rota sem barra", rotas, "GET", "users");
+  rota("parâmetro sem nome", rotas, "GET", "/a/:");
+  rota("parâmetro repetido", rotas, "GET", "/a/:x/b/:x");
+  rota("rota repetida", rotas, "get", "/users/:name");
+  rota("outro método", rotas, "POST", "/users/:id");
 }

@@ -57,6 +57,13 @@ def testa_servidor(tls):
         ('bytes', 'GET', '/bytes', None, {}),
         ('404', 'GET', '/nada', None, {}),
         ('405', 'POST', '/hello', b'x', {}),
+        ('param', 'GET', '/users/42', None, {}),
+        ('fixo vence', 'GET', '/users/me', None, {}),
+        ('dois params', 'GET', '/files/docs/a%20b.txt', None, {}),
+        ('param vazio', 'GET', '/users/', None, {}),
+        ('a mais', 'GET', '/users/42/x', None, {}),
+        ('param 405', 'DELETE', '/users/42', None, {}),
+        ('param errado', 'GET', '/wrong/1', None, {}),
     ]
     proc = subprocess.Popen([CINZA, 'testes/servidor.cinza', str(len(pedidos))] + (['tls'] if tls else []), cwd=RAIZ,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -92,6 +99,19 @@ def testa_servidor(tls):
     s, h, c = res['bytes']
     confere(f'{modo}: bytes', s == 200 and c == bytes([0, 1, 254, 255]), f'{s} {c!r}')
     confere(f'{modo}: 404 e 405', res['404'][0] == 404 and res['405'][0] == 405, f'{res["404"][0]} {res["405"][0]}')
+    s, h, c = res['param']
+    confere(f'{modo}: o parâmetro do caminho (/users/:id)', s == 200 and c == b'user 42', f'{s} {c!r}')
+    s, h, c = res['fixo vence']
+    confere(f'{modo}: a rota fixa vence a com parâmetro (/users/me)', s == 200 and c == b'me (0 params)', f'{s} {c!r}')
+    s, h, c = res['dois params']
+    confere(f'{modo}: dois parâmetros, decodificados (%20)', s == 200 and c == b'docs|a b.txt', f'{s} {c!r}')
+    confere(f'{modo}: um parâmetro vazio e um segmento a mais não casam',
+            res['param vazio'][0] == 404 and res['a mais'][0] == 404, f'{res["param vazio"][0]} {res["a mais"][0]}')
+    confere(f'{modo}: o caminho com parâmetro e outro método é um 405', res['param 405'][0] == 405,
+            f'{res["param 405"][0]}')
+    s, h, c = res['param errado']
+    confere(f'{modo}: um parâmetro que a rota não tem é um KeyError (500)',
+            s == 500 and c.decode() == "KeyError: no route parameter 'x' in the route /wrong/:id", f'{s} {c!r}')
     confere(f'{modo}: os arquivos montados (mount), servidos pelo C++',
             st[0] == 200 and st[2].decode('utf-8').strip() == 'arquivo estático', f'{st[0]} {st[2]!r}')
     confere(f'{modo}: termina depois das requisições pedidas', proc.returncode == 0 and 'fim' in resto,
@@ -165,6 +185,11 @@ def testa_cliente():
         'rede: NetworkError',
         'url: a URL precisa começar com http:// ou https://: \'ftp://exemplo.com/\'',
         'uma requisição por envio: {"POST":1,"PUT":1}',
+        "rota sem barra: ValueError the path of a route starts with '/': 'users'",
+        "parâmetro sem nome: ValueError a route parameter needs a name (':id'): '/a/:'",
+        "parâmetro repetido: ValueError the route parameter 'x' appears twice: '/a/:x/b/:x'",
+        'rota repetida: ValueError the route GET /users/:name was already added (as /users/:id)',
+        'outro método: aceito',
     ]
     for i, linha in enumerate(esperado):
         obtida = saida[i] if i < len(saida) else None

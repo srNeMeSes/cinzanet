@@ -51,12 +51,57 @@ class Bytes : http.Route {
   }
 }
 
+// as rotas com parâmetros no caminho
+class User : http.Route {
+  pub {
+    User() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, "user " + req.param("id"));
+    }
+  }
+}
+
+class Me : http.Route {
+  pub {
+    Me() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, "me (" + req.params().size() + " params)");
+    }
+  }
+}
+
+class FileRoute : http.Route {
+  pub {
+    FileRoute() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, req.param("dir") + "|" + req.param("name"));
+    }
+  }
+}
+
+class WrongParam : http.Route {
+  pub {
+    WrongParam() {}
+
+    fn handle(http.ServerRequest req) -> http.Response {
+      return http.text(200, req.param("x"));
+    }
+  }
+}
+
 fn main(list<string> args) {
   http.Router router = new http.Router();
   router.add("GET", "/hello", new Hello());
   router.add("POST", "/echo", new Echo());
   router.add("GET", "/broken", new Broken());
   router.add("GET", "/bytes", new Bytes());
+  router.add("GET", "/users/:id", new User());
+  router.add("GET", "/users/me", new Me());
+  router.add("GET", "/files/:dir/:name", new FileRoute());
+  router.add("GET", "/wrong/:id", new WrongParam());
   http.Server server = new http.Server("127.0.0.1", 0);
   server.mount("/static", "testes/publico");
   if (args.size() > 1 and args[1] == "tls") {
