@@ -63,8 +63,8 @@ bool utf8Valido(const std::string& s) {
 // o corpo como texto da Cinza: UTF-8 válido, ou o erro que diz o que fazer
 std::string comoTexto(const std::string& corpo) {
     if (!utf8Valido(corpo))
-        throw cz::Erro("o corpo não é texto UTF-8 (" + std::to_string(corpo.size()) +
-                       " bytes): leia-o com bytes(), ou grave-o com save()");
+        throw cz::Erro("the body is not UTF-8 text (" + std::to_string(corpo.size()) +
+                       " bytes): read it with bytes(), or write it to a file with save()");
     return corpo;
 }
 
@@ -76,7 +76,7 @@ std::filesystem::path caminhoDe(const std::string& s) {
 
 std::string leArquivo(const std::string& caminho, const std::string& oQue) {
     std::ifstream f(caminhoDe(caminho), std::ios::binary);
-    if (!f) throw cz::Erro("não foi possível ler " + oQue + " '" + caminho + "'");
+    if (!f) throw cz::Erro("could not read " + oQue + " '" + caminho + "'");
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
@@ -85,7 +85,7 @@ std::string lePem(const std::string& caminho, const std::string& oQue, const cha
     std::string pem = leArquivo(caminho, oQue);
     if (pem.find(std::string("-----BEGIN ") + bloco) == std::string::npos &&
         !(std::string(bloco) == "PRIVATE KEY" && pem.find("PRIVATE KEY-----") != std::string::npos))
-        throw cz::Erro("'" + caminho + "' não é " + oQue + " no formato PEM (-----BEGIN " + bloco + "-----)");
+        throw cz::Erro("'" + caminho + "' is not " + oQue + " in PEM format (-----BEGIN " + bloco + "-----)");
     return pem;
 }
 
@@ -96,7 +96,7 @@ std::vector<std::uint8_t> comoBytes(const std::string& corpo) {
 void grava(const std::string& corpo, const std::string& caminho) {
     std::ofstream f(caminhoDe(caminho), std::ios::binary);
     f.write(corpo.data(), static_cast<std::streamsize>(corpo.size()));
-    if (!f) throw cz::Erro("não foi possível gravar '" + caminho + "'");
+    if (!f) throw cz::Erro("could not write '" + caminho + "'");
 }
 
 // o nome de um cabeçalho não distingue maiúsculas (content-type, Content-Type)
@@ -157,7 +157,7 @@ Url separaUrl(const std::string& url) {
     } else if (url.rfind("http://", 0) == 0) {
         inicio = 7;
     } else {
-        throw cz::Erro("NetworkError", "a URL precisa começar com http:// ou https://: '" + url + "'");
+        throw cz::Erro("NetworkError", "the URL must start with http:// or https://: '" + url + "'");
     }
     const std::size_t barra = url.find('/', inicio);
     u.base = barra == std::string::npos ? url : url.substr(0, barra);
@@ -165,23 +165,23 @@ Url separaUrl(const std::string& url) {
     return u;
 }
 
-// O que falhou, em português; nas falhas do certificado, o motivo que o OpenSSL deu (expirado,
-// autoassinado...) e o que fazer
+// O que falhou (em inglês, como toda mensagem do CinzaNet); nas falhas do certificado, o motivo que o
+// OpenSSL deu (expirado, autoassinado...) e o que fazer
 std::string descreveFalha(const httplib::Result& r, bool comAutoridade) {
     const auto e = r.error();
     if (e == httplib::Error::SSLServerVerification) {
-        std::string s = "o certificado do servidor não foi aceito";
+        std::string s = "the server's certificate was not accepted";
         const long codigo = static_cast<long>(r.ssl_backend_error());
         if (codigo > 0 && codigo < 1000) s += std::string(" (") + X509_verify_cert_error_string(codigo) + ")";
-        s += comAutoridade ? ": ele não é da autoridade de ca_file()"
-                           : ": ele não é de uma autoridade em que o sistema confia (para uma autoridade "
-                             "própria, use ca_file())";
+        s += comAutoridade ? ": it is not from the authority in ca_file()"
+                           : ": it is not from an authority the system trusts (for your own authority, "
+                             "use ca_file())";
         return s;
     }
     if (e == httplib::Error::SSLServerHostnameVerification)
-        return "o certificado do servidor não é para este nome";
+        return "the server's certificate is not for this host name";
     if (e == httplib::Error::SSLConnection)
-        return "a conexão segura (TLS) falhou — o servidor fala HTTPS nesta porta?";
+        return "the secure connection (TLS) failed: does the server speak HTTPS on this port?";
     return httplib::to_string(e);
 }
 
@@ -191,9 +191,9 @@ std::unique_ptr<Reply> envia(const std::string& metodo, const std::string& url, 
     const std::string& caminho = u.caminho;
     httplib::Client cli(u.base);
     if (!autoridade.empty()) {
-        if (!u.segura) throw cz::Erro("ca_file() vale só para https://: '" + url + "'");
+        if (!u.segura) throw cz::Erro("ca_file() is only for https://: '" + url + "'");
         // as autoridades do arquivo no lugar das do sistema (o Windows não confere mais a cadeia)
-        const std::string pem = lePem(autoridade, "a autoridade (ca_file)", "CERTIFICATE");
+        const std::string pem = lePem(autoridade, "the authority (ca_file)", "CERTIFICATE");
         cli.load_ca_cert_store(pem.data(), pem.size());
     }
     const auto tempo = std::chrono::milliseconds(tempo_ms > 0 ? tempo_ms : 30000);
@@ -216,7 +216,7 @@ std::unique_ptr<Reply> envia(const std::string& metodo, const std::string& url, 
     else if (metodo == "POST") r = cli.Post(caminho, hs, c, tipo);
     else if (metodo == "PUT") r = cli.Put(caminho, hs, c, tipo);
     else if (metodo == "PATCH") r = cli.Patch(caminho, hs, c, tipo);
-    else throw cz::Erro("método HTTP desconhecido: '" + metodo + "' (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS)");
+    else throw cz::Erro("unknown HTTP method: '" + metodo + "' (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS)");
     if (!r) throw cz::Erro("NetworkError", metodo + " " + url + ": " + descreveFalha(r, !autoridade.empty()));
     return std::make_unique<Reply>(r->status, juntaCabecalhos(r->headers), std::move(r->body));
 }
@@ -262,7 +262,7 @@ public:
         if (!p_->respondida) {
             Saida s;
             s.status = 500;
-            s.corpo = "a rota não respondeu";
+            s.corpo = "the route did not respond";
             p_->respondida = true;
             p_->resposta.set_value(std::move(s));
         }
@@ -282,13 +282,13 @@ public:
         responde(status, cabecalhos, std::string(corpo.begin(), corpo.end()), "application/octet-stream");
     }
     void respondFile(int32_t status, const Cabecalhos& cabecalhos, const std::string& caminho) {
-        responde(status, cabecalhos, leArquivo(caminho, "o arquivo"), "application/octet-stream");
+        responde(status, cabecalhos, leArquivo(caminho, "the file"), "application/octet-stream");
     }
 
 private:
     void responde(int32_t status, const Cabecalhos& cabecalhos, std::string corpo, const char* tipo_padrao) {
-        if (p_->respondida) throw cz::Erro("esta requisição já foi respondida");
-        if (status < 100 || status > 599) throw cz::Erro("status HTTP inválido: " + std::to_string(status));
+        if (p_->respondida) throw cz::Erro("this request was already answered");
+        if (status < 100 || status > 599) throw cz::Erro("invalid HTTP status: " + std::to_string(status));
         Saida s;
         s.status = status;
         s.corpo = std::move(corpo);
@@ -307,21 +307,21 @@ private:
 class Server {
 public:
     Server(const std::string& host, int32_t porta) : host_(host), porta_(porta) {
-        if (porta < 0 || porta > 65535) throw cz::Erro("porta inválida: " + std::to_string(porta));
+        if (porta < 0 || porta > 65535) throw cz::Erro("invalid port: " + std::to_string(porta));
     }
     ~Server() { stop(); }
 
     // HTTPS: o certificado (com a cadeia, se houver) e a chave dele, em PEM
     void tls(const std::string& certificado, const std::string& chave) {
-        if (srv_) throw cz::Erro("tls() vem antes de start()");
-        cert_ = lePem(certificado, "o certificado", "CERTIFICATE");
-        chave_ = lePem(chave, "a chave", "PRIVATE KEY");
+        if (srv_) throw cz::Erro("tls() comes before start()");
+        cert_ = lePem(certificado, "the certificate", "CERTIFICATE");
+        chave_ = lePem(chave, "the key", "PRIVATE KEY");
         nomeCert_ = certificado;
         nomeChave_ = chave;
     }
 
     void start() {
-        if (srv_) throw cz::Erro("o servidor já foi iniciado");
+        if (srv_) throw cz::Erro("the server was already started");
         std::unique_ptr<httplib::Server> srv;
         if (cert_.empty()) {
             srv = std::make_unique<httplib::Server>();
@@ -330,8 +330,9 @@ public:
                                               nullptr,      0,            nullptr};
             auto s = std::make_unique<httplib::SSLServer>(pem);
             if (!s->is_valid())
-                throw cz::Erro("o certificado '" + nomeCert_ + "' e a chave '" + nomeChave_ +
-                               "' não servem juntos (a chave é a deste certificado? ela está protegida por senha?)");
+                throw cz::Erro("the certificate '" + nomeCert_ + "' and the key '" + nomeChave_ +
+                               "' do not work together (is the key the one of this certificate? is it protected "
+                               "by a password?)");
             srv = std::move(s);
         }
         // toda requisição (de qualquer método e caminho) vai para a fila; as dos prefixos montados
@@ -345,21 +346,21 @@ public:
         srv->Options(".*", entra);
         for (const auto& [prefixo, pasta] : montagens_)
             if (!srv->set_mount_point(prefixo, pasta))
-                throw cz::Erro("a pasta '" + pasta + "' não existe (mount '" + prefixo + "')");
+                throw cz::Erro("the folder '" + pasta + "' does not exist (mount '" + prefixo + "')");
         const int p = porta_ == 0 ? srv->bind_to_any_port(host_) : (srv->bind_to_port(host_, porta_) ? porta_ : -1);
         if (p < 0)
-            throw cz::Erro("NetworkError", "não foi possível ouvir em " + host_ + ":" + std::to_string(porta_) +
-                                               " (a porta está ocupada, ou o endereço não é desta máquina?)");
+            throw cz::Erro("NetworkError", "could not listen on " + host_ + ":" + std::to_string(porta_) +
+                                               " (is the port in use, or is the address not of this machine?)");
         porta_ = p;
         srv_ = std::move(srv);
         thread_ = std::thread([this] { srv_->listen_after_bind(); });
     }
     int32_t port() const { return porta_; }
     void mount(const std::string& prefixo, const std::string& pasta) {
-        if (srv_) throw cz::Erro("mount() vem antes de start()");
+        if (srv_) throw cz::Erro("mount() comes before start()");
         std::error_code ec;
         if (!std::filesystem::is_directory(caminhoDe(pasta), ec))
-            throw cz::Erro("a pasta '" + pasta + "' não existe (mount '" + prefixo + "')");
+            throw cz::Erro("the folder '" + pasta + "' does not exist (mount '" + prefixo + "')");
         montagens_.emplace_back(prefixo, pasta);
     }
 
@@ -386,7 +387,7 @@ public:
         for (auto& p : fila_) {
             Saida s;
             s.status = 503;
-            s.corpo = "o servidor parou";
+            s.corpo = "the server stopped";
             p->respondida = true;
             p->resposta.set_value(std::move(s));
         }
@@ -414,7 +415,7 @@ private:
         tem_.notify_one();
         if (futuro.wait_for(std::chrono::seconds(120)) != std::future_status::ready) {
             res.status = 504;
-            res.set_content("o programa não respondeu a tempo", "text/plain; charset=utf-8");
+            res.set_content("the program did not respond in time", "text/plain; charset=utf-8");
             return;
         }
         Saida s = futuro.get();
