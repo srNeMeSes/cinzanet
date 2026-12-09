@@ -39,7 +39,12 @@ jobs:
           install: mingw-w64-ucrt-x86_64-gcc
       - name: o compilador de C++ (Windows)
         if: runner.os == 'Windows'
-        run: echo "CINZA_CXX=$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin/g++.exe" >> "$GITHUB_ENV"
+        # e a pasta dele no PATH: fora do terminal do MSYS2, o g++ não acha as DLLs dos programas que ele
+        # chama (o cc1plus) e termina sem dizer nada
+        run: |
+          bin="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin"
+          echo "CINZA_CXX=$bin/g++.exe" >> "$GITHUB_ENV"
+          echo "$bin" >> "$GITHUB_PATH"
       - name: a Cinza
         env:
           GH_TOKEN: ${{ github.token }}
